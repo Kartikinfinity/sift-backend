@@ -1,13 +1,18 @@
 // server.js
+const path = require('path');
+const dotenv = require('dotenv');
 
-require('dotenv').config();
+// Load environment variables
+const result = dotenv.config();
+if (result.error && process.env.NODE_ENV !== 'production') {
+  console.warn('⚠️ Warning: .env file not found. Using system environment variables.');
+}
 
 const express = require('express');
 const http = require('http');
 const cors = require('cors');
 const helmet = require('helmet');
 const morgan = require('morgan');
-const path = require('path');
 const { Server } = require('socket.io');
 const mongoSanitize = require('express-mongo-sanitize');
 
@@ -110,7 +115,7 @@ app.use((req, res) => {
 // 🚨 GLOBAL ERROR HANDLER
 // ─────────────────────────────────────────────
 app.use((err, req, res, next) => {
-  logger.error('Unhandled Error', { error: err });
+  logger.error('Unhandled Error', { error: err.message, stack: err.stack });
 
   res.status(err.status || 500).json({
     success: false,
