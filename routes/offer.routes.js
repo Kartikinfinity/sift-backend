@@ -9,7 +9,9 @@ const {
   counterOffer,
 } = require('../controllers/offer.controller');
 
-const { protect } = require('../middleware/authMiddleware');
+const { protect, restrictTo } = require('../middleware/authMiddleware');
+const validate = require('../middleware/validate');
+const { createOfferSchema, counterOfferSchema } = require('../validators/offer.validators');
 
 
 // 🔐 Protect all routes
@@ -20,13 +22,13 @@ router.use(protect);
 // 💸 OFFER ACTIONS
 // ─────────────────────────────────────────────
 
-// Create new offer
-router.post('/', createOffer);
+// Create new offer (wholesalers only)
+router.post('/', restrictTo('wholesaler'), validate(createOfferSchema), createOffer);
 
-// Counter offer
-router.post('/counter', counterOffer);
+// Counter offer (wholesalers only)
+router.post('/counter', restrictTo('wholesaler'), validate(counterOfferSchema), counterOffer);
 
-// Accept / Reject offer
+// Accept / Reject offer (both roles)
 router.patch('/:id/respond', respondToOffer);
 
 

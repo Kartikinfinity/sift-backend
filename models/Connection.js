@@ -1,6 +1,7 @@
 // models/Connection.js
 
 const mongoose = require('mongoose');
+const { CONNECTION_STATUS } = require('../constants/status');
 
 const connectionSchema = new mongoose.Schema(
   {
@@ -25,8 +26,8 @@ const connectionSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ['Pending', 'Accepted', 'Rejected'],
-      default: 'Pending',
+      enum: Object.values(CONNECTION_STATUS),
+      default: CONNECTION_STATUS.PENDING,
     },
 
     acceptedAt: {

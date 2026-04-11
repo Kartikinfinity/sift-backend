@@ -1,6 +1,7 @@
 // models/Offer.js
 
 const mongoose = require('mongoose');
+const { OFFER_STATUS } = require('../constants/status');
 
 const offerSchema = new mongoose.Schema(
   {
@@ -30,8 +31,8 @@ const offerSchema = new mongoose.Schema(
 
     status: {
       type: String,
-      enum: ['Pending', 'Accepted', 'Rejected'],
-      default: 'Pending',
+      enum: Object.values(OFFER_STATUS),
+      default: OFFER_STATUS.PENDING,
     },
 
     isCounter: {
@@ -41,5 +42,9 @@ const offerSchema = new mongoose.Schema(
   },
   { timestamps: true }
 );
+
+// Database indexes
+offerSchema.index({ connection: 1, batch: 1, status: 1 });
+offerSchema.index({ proposedBy: 1, status: 1 });
 
 module.exports = mongoose.model('Offer', offerSchema);

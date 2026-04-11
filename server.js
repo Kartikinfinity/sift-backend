@@ -9,15 +9,19 @@ const helmet = require('helmet');
 const morgan = require('morgan');
 const path = require('path');
 const { Server } = require('socket.io');
+const mongoSanitize = require('express-mongo-sanitize');
 
 const connectDB = require('./config/db');
+const logger = require('./config/logger');
 
 // Routes
 const authRoutes = require('./routes/authRoutes');
 const connectionRoutes = require('./routes/connection.routes');
 const batchRoutes = require('./routes/batchRoutes');
 const offerRoutes = require('./routes/offer.routes');
-const transactionRoutes = require('./routes/transaction.routes'); // ✅ ADDED
+const transactionRoutes = require('./routes/transaction.routes');
+const notificationRoutes = require('./routes/notification.routes');
+const dashboardRoutes = require('./routes/dashboard.routes');
 
 
 // App init
@@ -43,14 +47,23 @@ app.use(cors({
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'],
 }));
 
-// Logging (dev only)
-if (process.env.NODE_ENV === 'development') {
+// Logging
+if (process.env.NODE_ENV !== 'production') {
   app.use(morgan('dev'));
+} else {
+  app.use(morgan('combined', { stream: { write: (msg) => logger.info(msg.trim()) } }));
 }
 
 // Body parsing
 app.use(express.json({ limit: '10mb' }));
 app.use(express.urlencoded({ extended: true, limit: '10mb' }));
+
+// NoSQL injection prevention (Express 5 compatible — req.query is read-only)
+app.use((req, res, next) => {
+  if (req.body) req.body = mongoSanitize.sanitize(req.body);
+  if (req.params) req.params = mongoSanitize.sanitize(req.params);
+  next();
+});
 
 // Static uploads
 app.use('/uploads', express.static(path.join(__dirname, 'uploads')));
@@ -63,7 +76,9 @@ app.use('/api/auth', authRoutes);
 app.use('/api/connections', connectionRoutes);
 app.use('/api/batches', batchRoutes);
 app.use('/api/offers', offerRoutes);
-app.use('/api/transactions', transactionRoutes); // ✅ ADDED
+app.use('/api/transactions', transactionRoutes);
+app.use('/api/notifications', notificationRoutes);
+app.use('/api/dashboard', dashboardRoutes);
 
 
 // ─────────────────────────────────────────────
@@ -72,7 +87,7 @@ app.use('/api/transactions', transactionRoutes); // ✅ ADDED
 app.get('/health', (req, res) => {
   res.status(200).json({
     success: true,
-    message: 'SiftLedger API is running 🟢',
+    message: 'SiftLedger API is running',
     environment: process.env.NODE_ENV,
     uptime: process.uptime(),
     timestamp: new Date().toISOString(),
@@ -95,7 +110,7 @@ app.use((req, res) => {
 // 🚨 GLOBAL ERROR HANDLER
 // ─────────────────────────────────────────────
 app.use((err, req, res, next) => {
-  console.error('❌ Unhandled Error:', err.stack);
+  logger.error('Unhandled Error', { error: err });
 
   res.status(err.status || 500).json({
     success: false,
@@ -125,21 +140,13 @@ require('./sockets/chat.socket')(io);
 const PORT = process.env.PORT || 5000;
 
 server.listen(PORT, () => {
-  console.log(`
-╔══════════════════════════════════════════╗
-║        SiftLedger API Server             ║
-╠══════════════════════════════════════════╣
-║  🟢 Status   : Running                  ║
-║  🌐 Port     : ${PORT}                      ║
-║  🔧 Env      : ${process.env.NODE_ENV}          ║
-╚══════════════════════════════════════════╝
-  `);
+  logger.info(`SiftLedger API Server running on port ${PORT} [${process.env.NODE_ENV}]`);
 });
 
 
-// Graceful shutdown (optional but pro-level)
+// Graceful shutdown
 process.on('SIGINT', () => {
-  console.log('🛑 Server shutting down...');
+  logger.info('Server shutting down...');
   process.exit();
 });
 

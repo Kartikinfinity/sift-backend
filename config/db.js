@@ -1,5 +1,6 @@
 // config/db.js
 const mongoose = require('mongoose');
+const logger = require('./logger');
 
 const connectDB = async () => {
   try {
@@ -9,24 +10,22 @@ const connectDB = async () => {
       throw new Error('MONGO_URI is not defined in environment variables');
     }
 
-    console.log('⏳ Connecting to MongoDB...');
+    logger.info('Connecting to MongoDB...');
     
     const conn = await mongoose.connect(mongoURI, {
-      // Modern mongoose handles most options by default, 
-      // but let's keep some helpful ones for Atlas
+      // Modern mongoose handles most options by default
       socketTimeoutMS: 45000,
       serverSelectionTimeoutMS: 5000,
     });
 
-    console.log(`✅ MongoDB Connected Success!`);
-    console.log(`📡 Host: ${conn.connection.host}`);
-    console.log(`📁 Database: ${conn.connection.name}`);
+    logger.info(`MongoDB Connected Successfully`);
+    logger.info(`Host: ${conn.connection.host}`);
+    logger.info(`Database: ${conn.connection.name}`);
   } catch (error) {
-    console.error(`❌ MongoDB Connection Error!`);
-    console.error(`📝 Message: ${error.message}`);
+    logger.error('MongoDB Connection Error', { error });
     
     if (error.message.includes('MongooseServerSelectionError')) {
-      console.warn('💡 TIP: Check if your IP address is whitelisted in MongoDB Atlas Network Access.');
+      logger.warn('TIP: Check if your IP address is whitelisted in MongoDB Atlas Network Access.');
     }
     
     process.exit(1);

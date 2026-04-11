@@ -1,6 +1,10 @@
 // controllers/connection.controller.js
 
 const Connection = require('../models/Connection');
+const { CONNECTION_STATUS } = require('../constants/status');
+const createNotification = require('../utils/createNotification');
+const paginate = require('../utils/paginate');
+const logger = require('../config/logger');
 
 
 // ─────────────────────────────────────────────────────────────
@@ -48,6 +52,9 @@ const sendConnectionRequest = async (req, res) => {
       initiatedBy: req.user._id,
     });
 
+    // Notify recipient
+    await createNotification(recipientId, req.user._id, 'connection_request', connection._id, 'Connection');
+
     res.status(201).json({
       success: true,
       message: 'Connection request sent.',
@@ -55,7 +62,7 @@ const sendConnectionRequest = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Send Connection Error:', error);
+    logger.error('Send Connection Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error sending request.',
@@ -73,7 +80,7 @@ const respondToRequest = async (req, res) => {
   try {
     const { status } = req.body;
 
-    if (!['Accepted', 'Rejected'].includes(status)) {
+    if (![CONNECTION_STATUS.ACCEPTED, CONNECTION_STATUS.REJECTED].includes(status)) {
       return res.status(400).json({
         success: false,
         message: 'Status must be Accepted or Rejected.',
@@ -99,8 +106,10 @@ const respondToRequest = async (req, res) => {
 
     connection.status = status;
 
-    if (status === 'Accepted') {
+    if (status === CONNECTION_STATUS.ACCEPTED) {
       connection.acceptedAt = new Date();
+      // Notify the initiator that connection was accepted
+      await createNotification(connection.initiatedBy, req.user._id, 'connection_accepted', connection._id, 'Connection');
     }
 
     await connection.save();
@@ -112,7 +121,7 @@ const respondToRequest = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Respond Error:', error);
+    logger.error('Respond Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error responding to request.',
@@ -128,22 +137,36 @@ const respondToRequest = async (req, res) => {
 // ─────────────────────────────────────────────────────────────
 const getMyConnections = async (req, res) => {
   try {
-    const connections = await Connection.find({
+    const { page, limit, skip } = paginate(req.query);
+
+    const filter = {
       $or: [
         { requester: req.user._id },
         { recipient: req.user._id },
       ],
-      status: 'Accepted',
-    }).populate('requester recipient', 'name');
+      status: CONNECTION_STATUS.ACCEPTED,
+    };
+
+    const [connections, total] = await Promise.all([
+      Connection.find(filter)
+        .populate('requester recipient', 'name')
+        .skip(skip)
+        .limit(limit),
+      Connection.countDocuments(filter),
+    ]);
 
     res.status(200).json({
       success: true,
       count: connections.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
       connections,
     });
 
   } catch (error) {
-    console.error('Get Connections Error:', error);
+    logger.error('Get Connections Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error fetching connections.',
@@ -161,7 +184,7 @@ const getPendingRequests = async (req, res) => {
   try {
     const requests = await Connection.find({
       recipient: req.user._id,
-      status: 'Pending',
+      status: CONNECTION_STATUS.PENDING,
     }).populate('requester', 'name');
 
     res.status(200).json({
@@ -171,7 +194,7 @@ const getPendingRequests = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Pending Requests Error:', error);
+    logger.error('Pending Requests Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error fetching requests.',

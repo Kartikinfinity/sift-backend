@@ -1,6 +1,8 @@
 // controllers/transaction.controller.js
 
 const Transaction = require('../models/Transaction');
+const paginate = require('../utils/paginate');
+const logger = require('../config/logger');
 
 
 // ─────────────────────────────────────────────────────────────
@@ -10,25 +12,38 @@ const Transaction = require('../models/Transaction');
 // ─────────────────────────────────────────────────────────────
 const getMyTransactions = async (req, res) => {
   try {
-    const transactions = await Transaction.find({
+    const { page, limit, skip } = paginate(req.query);
+
+    const filter = {
       $or: [
         { buyer: req.user._id },
         { seller: req.user._id },
       ],
-    })
-      .populate('batch')
-      .populate('buyer', 'name businessName')
-      .populate('seller', 'name businessName')
-      .sort({ createdAt: -1 });
+    };
+
+    const [transactions, total] = await Promise.all([
+      Transaction.find(filter)
+        .populate('batch')
+        .populate('buyer', 'name businessName')
+        .populate('seller', 'name businessName')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
+      Transaction.countDocuments(filter),
+    ]);
 
     res.status(200).json({
       success: true,
       count: transactions.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
       transactions,
     });
 
   } catch (error) {
-    console.error('Get Transactions Error:', error);
+    logger.error('Get Transactions Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error fetching transactions.',
@@ -75,7 +90,7 @@ const getTransactionById = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Get Transaction Error:', error);
+    logger.error('Get Transaction Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error fetching transaction.',

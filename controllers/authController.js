@@ -1,5 +1,7 @@
 const User = require('../models/User');
 const generateToken = require('../utils/generateToken');
+const paginate = require('../utils/paginate');
+const logger = require('../config/logger');
 
 const register = async (req, res) => {
   try {
@@ -48,7 +50,7 @@ const register = async (req, res) => {
       const messages = Object.values(error.errors).map((e) => e.message);
       return res.status(400).json({ success: false, message: messages.join('. ') });
     }
-    console.error('Register Error:', error);
+    logger.error('Register Error', { error });
     res.status(500).json({ success: false, message: 'Server error during registration.' });
   }
 };
@@ -88,7 +90,7 @@ const login = async (req, res) => {
       user: user.toPublicJSON(),
     });
   } catch (error) {
-    console.error('Login Error:', error);
+    logger.error('Login Error', { error });
     res.status(500).json({ success: false, message: 'Server error during login.' });
   }
 };
@@ -97,8 +99,56 @@ const getMe = async (req, res) => {
   try {
     res.status(200).json({ success: true, user: req.user.toPublicJSON() });
   } catch (error) {
+    logger.error('Get Me Error', { error });
     res.status(500).json({ success: false, message: 'Server error.' });
   }
 };
 
-module.exports = { register, login, getMe };
+
+// ─────────────────────────────────────────────────────────────
+// @desc    Search users
+// @route   GET /api/auth/users/search
+// @access  Private
+// ─────────────────────────────────────────────────────────────
+const searchUsers = async (req, res) => {
+  try {
+    const { role, city, q } = req.query;
+    const { page, limit, skip } = paginate(req.query);
+
+    const filter = { _id: { $ne: req.user._id } };
+
+    if (role) filter.role = role;
+
+    if (city) {
+      filter['location.city'] = { $regex: city, $options: 'i' };
+    }
+
+    if (q) {
+      const regex = { $regex: q, $options: 'i' };
+      filter.$or = [{ name: regex }, { businessName: regex }];
+    }
+
+    const [users, total] = await Promise.all([
+      User.find(filter)
+        .select('name businessName role location stats rating networkCount createdAt')
+        .skip(skip)
+        .limit(limit),
+      User.countDocuments(filter),
+    ]);
+
+    res.status(200).json({
+      success: true,
+      count: users.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
+      users,
+    });
+  } catch (error) {
+    logger.error('Search Users Error', { error });
+    res.status(500).json({ success: false, message: 'Server error.' });
+  }
+};
+
+module.exports = { register, login, getMe, searchUsers };

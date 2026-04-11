@@ -22,4 +22,7 @@ const messageSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
+// Database index
+messageSchema.index({ connection: 1, createdAt: -1 });
+
 module.exports = mongoose.model('Message', messageSchema);

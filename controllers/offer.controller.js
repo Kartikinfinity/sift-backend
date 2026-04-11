@@ -4,7 +4,10 @@ const Offer = require('../models/Offer');
 const Batch = require('../models/Batch');
 const Connection = require('../models/Connection');
 const Transaction = require('../models/Transaction');
-const { generateTransactionPDF } = require('../services/pdf.service');
+const { generateTransactionPDF } = require('../services/pdf.services');
+const { BATCH_STATUS, CONNECTION_STATUS, OFFER_STATUS } = require('../constants/status');
+const createNotification = require('../utils/createNotification');
+const logger = require('../config/logger');
 
 
 // ─────────────────────────────────────────────────────────────
@@ -25,7 +28,7 @@ const createOffer = async (req, res) => {
 
     // Validate batch
     const batch = await Batch.findById(batchId);
-    if (!batch || batch.status === 'Sold') {
+    if (!batch || batch.status === BATCH_STATUS.SOLD) {
       return res.status(400).json({
         success: false,
         message: 'Invalid or already sold batch.',
@@ -34,7 +37,7 @@ const createOffer = async (req, res) => {
 
     // Validate connection
     const connection = await Connection.findById(connectionId);
-    if (!connection || connection.status !== 'accepted') {
+    if (!connection || connection.status !== CONNECTION_STATUS.ACCEPTED) {
       return res.status(400).json({
         success: false,
         message: 'Valid accepted connection required.',
@@ -45,7 +48,7 @@ const createOffer = async (req, res) => {
     const existingOffer = await Offer.findOne({
       connection: connectionId,
       batch: batchId,
-      status: 'Pending',
+      status: OFFER_STATUS.PENDING,
     });
 
     if (existingOffer) {
@@ -62,6 +65,9 @@ const createOffer = async (req, res) => {
       price,
     });
 
+    // Notify batch owner
+    await createNotification(batch.owner, req.user._id, 'offer_received', offer._id, 'Offer');
+
     res.status(201).json({
       success: true,
       message: 'Offer created successfully.',
@@ -69,7 +75,7 @@ const createOffer = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Create Offer Error:', error);
+    logger.error('Create Offer Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error creating offer.',
@@ -87,7 +93,7 @@ const respondToOffer = async (req, res) => {
   try {
     const { status } = req.body;
 
-    if (!['Accepted', 'Rejected'].includes(status)) {
+    if (![OFFER_STATUS.ACCEPTED, OFFER_STATUS.REJECTED].includes(status)) {
       return res.status(400).json({
         success: false,
         message: 'Status must be Accepted or Rejected.',
@@ -114,7 +120,7 @@ const respondToOffer = async (req, res) => {
     }
 
     // Prevent re-processing
-    if (offer.status !== 'Pending') {
+    if (offer.status !== OFFER_STATUS.PENDING) {
       return res.status(400).json({
         success: false,
         message: 'Offer already processed.',
@@ -124,9 +130,12 @@ const respondToOffer = async (req, res) => {
     const batch = offer.batch;
 
     // ───────────── REJECT ─────────────
-    if (status === 'Rejected') {
-      offer.status = 'Rejected';
+    if (status === OFFER_STATUS.REJECTED) {
+      offer.status = OFFER_STATUS.REJECTED;
       await offer.save();
+
+      // Notify offer proposer
+      await createNotification(offer.proposedBy, req.user._id, 'offer_rejected', offer._id, 'Offer');
 
       return res.status(200).json({
         success: true,
@@ -136,9 +145,9 @@ const respondToOffer = async (req, res) => {
     }
 
     // ───────────── ACCEPT ─────────────
-    if (status === 'Accepted') {
+    if (status === OFFER_STATUS.ACCEPTED) {
 
-      if (batch.status === 'Sold') {
+      if (batch.status === BATCH_STATUS.SOLD) {
         return res.status(400).json({
           success: false,
           message: 'Batch already sold.',
@@ -161,17 +170,17 @@ const respondToOffer = async (req, res) => {
       }
 
       // Mark batch as sold
-      batch.status = 'Sold';
+      batch.status = BATCH_STATUS.SOLD;
       await batch.save();
 
       // Reject all other pending offers for this batch
       await Offer.updateMany(
         {
           batch: batch._id,
-          status: 'Pending',
+          status: OFFER_STATUS.PENDING,
           _id: { $ne: offer._id },
         },
-        { status: 'Rejected' }
+        { status: OFFER_STATUS.REJECTED }
       );
 
       // Create transaction
@@ -184,15 +193,24 @@ const respondToOffer = async (req, res) => {
         finalPrice: offer.price,
       });
 
+      // 🧾 Populate transaction for PDF with real names
+      const populatedTx = await Transaction.findById(transaction._id)
+        .populate('buyer', 'name businessName location')
+        .populate('seller', 'name businessName location')
+        .populate('batch', 'aiData weight batchId');
+
       // 🧾 Generate PDF Certificate
-      const pdfUrl = await generateTransactionPDF(transaction);
+      const pdfUrl = await generateTransactionPDF(populatedTx);
 
       transaction.certificateUrl = pdfUrl;
       await transaction.save();
 
       // Update offer status
-      offer.status = 'Accepted';
+      offer.status = OFFER_STATUS.ACCEPTED;
       await offer.save();
+
+      // Notify offer proposer
+      await createNotification(offer.proposedBy, req.user._id, 'offer_accepted', offer._id, 'Offer');
 
       return res.status(200).json({
         success: true,
@@ -203,7 +221,7 @@ const respondToOffer = async (req, res) => {
     }
 
   } catch (error) {
-    console.error('Respond Offer Error:', error);
+    logger.error('Respond Offer Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error responding to offer.',
@@ -230,7 +248,7 @@ const counterOffer = async (req, res) => {
 
     const batch = await Batch.findById(batchId);
 
-    if (!batch || batch.status === 'Sold') {
+    if (!batch || batch.status === BATCH_STATUS.SOLD) {
       return res.status(400).json({
         success: false,
         message: 'Invalid or already sold batch.',
@@ -242,9 +260,9 @@ const counterOffer = async (req, res) => {
       {
         connection: connectionId,
         batch: batchId,
-        status: 'Pending',
+        status: OFFER_STATUS.PENDING,
       },
-      { status: 'Rejected' }
+      { status: OFFER_STATUS.REJECTED }
     );
 
     const newOffer = await Offer.create({
@@ -255,6 +273,9 @@ const counterOffer = async (req, res) => {
       isCounter: true,
     });
 
+    // Notify batch owner
+    await createNotification(batch.owner, req.user._id, 'counter_offer', newOffer._id, 'Offer');
+
     res.status(201).json({
       success: true,
       message: 'Counter offer placed.',
@@ -262,7 +283,7 @@ const counterOffer = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Counter Offer Error:', error);
+    logger.error('Counter Offer Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error creating counter offer.',

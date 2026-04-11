@@ -58,4 +58,7 @@ userSchema.methods.toPublicJSON = function () {
   };
 };
 
+// Database indexes (email index already created by unique:true on schema field)
+userSchema.index({ role: 1, 'location.city': 1 });
+
 module.exports = mongoose.model('User', userSchema);

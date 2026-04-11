@@ -2,6 +2,9 @@
 
 const Batch = require('../models/Batch');
 const crypto = require('crypto');
+const { BATCH_STATUS } = require('../constants/status');
+const paginate = require('../utils/paginate');
+const logger = require('../config/logger');
 
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -47,7 +50,7 @@ const createBatch = async (req, res) => {
       qrCodeHash,
       location: location || req.user.location,
       notes: notes || null,
-      status: 'Hold',
+      status: BATCH_STATUS.HOLD,
     });
 
     res.status(201).json({
@@ -65,7 +68,7 @@ const createBatch = async (req, res) => {
       });
     }
 
-    console.error('Create Batch Error:', error);
+    logger.error('Create Batch Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error creating batch.',
@@ -82,20 +85,28 @@ const createBatch = async (req, res) => {
 const getMyBatches = async (req, res) => {
   try {
     const { status } = req.query;
+    const { page, limit, skip } = paginate(req.query);
 
     const filter = { owner: req.user._id };
     if (status) filter.status = status;
 
-    const batches = await Batch.find(filter).sort({ createdAt: -1 });
+    const [batches, total] = await Promise.all([
+      Batch.find(filter).sort({ createdAt: -1 }).skip(skip).limit(limit),
+      Batch.countDocuments(filter),
+    ]);
 
     res.status(200).json({
       success: true,
       count: batches.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
       batches,
     });
 
   } catch (error) {
-    console.error('Get Batches Error:', error);
+    logger.error('Get Batches Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error fetching batches.',
@@ -121,13 +132,21 @@ const getBatchById = async (req, res) => {
       });
     }
 
+    // Ownership check
+    if (batch.owner._id.toString() !== req.user._id.toString()) {
+      return res.status(403).json({
+        success: false,
+        message: 'Access denied.',
+      });
+    }
+
     res.status(200).json({
       success: true,
       batch,
     });
 
   } catch (error) {
-    console.error('Get Batch Error:', error);
+    logger.error('Get Batch Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error fetching batch.',
@@ -145,7 +164,8 @@ const updateBatchStatus = async (req, res) => {
   try {
     const { status } = req.body;
 
-    if (!['Hold', 'Ready', 'Sold'].includes(status)) {
+    const validStatuses = Object.values(BATCH_STATUS);
+    if (!validStatuses.includes(status)) {
       return res.status(400).json({
         success: false,
         message: 'Invalid status value.',
@@ -168,8 +188,21 @@ const updateBatchStatus = async (req, res) => {
       });
     }
 
+    // A sold batch cannot be cancelled
+    if (batch.status === BATCH_STATUS.SOLD && status === BATCH_STATUS.CANCELLED) {
+      return res.status(400).json({
+        success: false,
+        message: 'A sold batch cannot be cancelled.',
+      });
+    }
+
     // Enforce forward-only status transition
-    const flow = { Hold: 0, Ready: 1, Sold: 2 };
+    const flow = {
+      [BATCH_STATUS.HOLD]: 0,
+      [BATCH_STATUS.READY]: 1,
+      [BATCH_STATUS.SOLD]: 2,
+      [BATCH_STATUS.CANCELLED]: 3,
+    };
     if (flow[status] < flow[batch.status]) {
       return res.status(400).json({
         success: false,
@@ -187,7 +220,7 @@ const updateBatchStatus = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Update Status Error:', error);
+    logger.error('Update Status Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error updating status.',
@@ -221,7 +254,7 @@ const splitBatch = async (req, res) => {
       });
     }
 
-    if (originalBatch.status === 'Sold') {
+    if (originalBatch.status === BATCH_STATUS.SOLD) {
       return res.status(400).json({
         success: false,
         message: 'Cannot split sold batch.',
@@ -275,7 +308,7 @@ const splitBatch = async (req, res) => {
     });
 
   } catch (error) {
-    console.error('Split Batch Error:', error);
+    logger.error('Split Batch Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error splitting batch.',
@@ -292,9 +325,10 @@ const splitBatch = async (req, res) => {
 const getMarketplace = async (req, res) => {
   try {
     const { plasticType, grade, minWeight, maxWeight } = req.query;
+    const { page, limit, skip } = paginate(req.query);
 
     const filter = {
-      status: 'Ready',
+      status: BATCH_STATUS.READY,
       owner: { $ne: req.user._id },
     };
 
@@ -308,18 +342,27 @@ const getMarketplace = async (req, res) => {
       };
     }
 
-    const batches = await Batch.find(filter)
-      .populate('owner', 'name')
-      .sort({ createdAt: -1 });
+    const [batches, total] = await Promise.all([
+      Batch.find(filter)
+        .populate('owner', 'name')
+        .sort({ createdAt: -1 })
+        .skip(skip)
+        .limit(limit),
+      Batch.countDocuments(filter),
+    ]);
 
     res.status(200).json({
       success: true,
       count: batches.length,
+      total,
+      page,
+      limit,
+      totalPages: Math.ceil(total / limit),
       batches,
     });
 
   } catch (error) {
-    console.error('Marketplace Error:', error);
+    logger.error('Marketplace Error', { error });
     res.status(500).json({
       success: false,
       message: 'Server error fetching marketplace.',

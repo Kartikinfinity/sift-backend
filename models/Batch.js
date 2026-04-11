@@ -1,6 +1,7 @@
 // models/Batch.js
 const mongoose = require('mongoose');
 const { v4: uuidv4 } = require('uuid');
+const { BATCH_STATUS } = require('../constants/status');
 
 const batchSchema = new mongoose.Schema(
   {
@@ -78,8 +79,8 @@ const batchSchema = new mongoose.Schema(
     // 📦 Batch Lifecycle
     status: {
       type: String,
-      enum: ['Hold', 'Ready', 'Sold'],
-      default: 'Hold',
+      enum: Object.values(BATCH_STATUS),
+      default: BATCH_STATUS.HOLD,
     },
 
     // 🧩 Batch Splitting Support
@@ -140,6 +141,11 @@ batchSchema.pre('save', function (next) {
   }
   next();
 });
+
+// Database indexes
+batchSchema.index({ owner: 1, status: 1 });
+batchSchema.index({ status: 1, 'aiData.plasticType': 1, 'aiData.grade': 1 });
+batchSchema.index({ createdAt: -1 });
 
 
 module.exports = mongoose.model('Batch', batchSchema);
